@@ -1,0 +1,75 @@
+name: Diagnose MoonBit directory move
+on:
+  push:
+    paths: ['.github/workflows/diagnose.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3]
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 8
+    steps:
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - shell: pwsh
+        env:
+          MOONBIT_INSTALL_VERSION: 1.0.0-rc1+3c0520448
+        run: |
+          Invoke-WebRequest https://cli.moonbitlang.com/install/powershell.ps1 -OutFile install.ps1
+          Get-FileHash install.ps1 | Format-List
+          $script = Get-Content install.ps1 -Raw
+          $move = '[IO.Directory]::Move($staged, $publishingPath)'
+          if (!$script.Contains($move)) { throw 'Installer changed' }
+          $probe = @'
+          try { [IO.Directory]::Move($staged, $publishingPath) }
+          catch {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $code = $_.Exception.GetBaseException().HResult -band 65535
+            Write-Host "FAIL $staged code=$code destinationExists=$([IO.Directory]::Exists($publishingPath))"
+            foreach ($file in [IO.Directory]::GetFiles($staged)) {
+              try { [IO.File]::Open($file,'Open','Read','None').Dispose() }
+              catch { Write-Host "busy $file $_" }
+            }
+            Get-Process moon* -ErrorAction SilentlyContinue | Format-Table Id,Name,Path
+            for ($i=0; ; $i++) {
+              try { [IO.Directory]::Move($staged, $publishingPath); break }
+              catch { if ($i -ge 30) { throw }; Start-Sleep -Milliseconds 100 }
+            }
+            Write-Host "Recovered after $($timer.ElapsedMilliseconds) ms retries=$($i+1)"
+          }
+          '@
+          Invoke-Expression $script.Replace($move,$probe)
+          & "$HOME\.moon\bin\moon.exe" version
+          $root = "$HOME\.moon"
+          $bin = "$root\bin"
+          foreach ($mode in 'idle','version','bundle','delay100') {
+            $failed = 0
+            $times = @()
+            1..20 | ForEach-Object {
+              if ($mode -eq 'version') { & "$bin\moon.exe" version | Out-Null }
+              if ($mode -in 'bundle','delay100') {
+                Push-Location "$root\lib\core"
+                & "$bin\moon.exe" bundle --warn-list -a --target wasm-gc --quiet
+                Pop-Location
+              }
+              if ($mode -eq 'delay100') { Start-Sleep -Milliseconds 100 }
+              $t = [Diagnostics.Stopwatch]::StartNew()
+              try { [IO.Directory]::Move($bin,"$root\probe") }
+              catch {
+                $failed++
+                do {
+                  Start-Sleep -Milliseconds 20
+                  try { [IO.Directory]::Move($bin,"$root\probe"); break }
+                  catch { if ($t.ElapsedMilliseconds -gt 5000) { throw } }
+                } while ($true)
+                $times += $t.ElapsedMilliseconds
+              }
+              [IO.Directory]::Move("$root\probe",$bin)
+            }
+            Write-Host "RESULT $mode failed=$failed/20 recoveryMs=$times"
+          }
