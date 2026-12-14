@@ -39,8 +39,8 @@ foreach ($round in 1..4) {
       $project = New-Item -ItemType Directory "$env:RUNNER_TEMP\app-$round-$mode"
       Push-Location $project.FullName
       try {
-        '{"name":"test/probe","version":"0.1.0"}' | Set-Content moon.mod.json
-        '{"is-main":true}' | Set-Content moon.pkg.json
+        'name = "test/probe"' | Set-Content moon.mod
+        'options("is-main": true)' | Set-Content moon.pkg
         'fn main { println("hello") }' | Set-Content main.mbt
         & $exe build --target wasm-gc
         if ($LASTEXITCODE) { throw "build exit $LASTEXITCODE" }
