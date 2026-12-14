@@ -27,7 +27,7 @@ jobs:
           using System.Runtime.InteropServices;
           using Microsoft.Win32.SafeHandles;
           public class Owners {
- public static string Last="";
+           public static string Last="";
            [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)]
            static extern SafeFileHandle CreateFile(string p,uint a,uint share,IntPtr sa,uint mode,uint flags,IntPtr t);
            [DllImport("ntdll")]
@@ -47,7 +47,7 @@ jobs:
                  string name="exited",exe="";
                  try{var p=Process.GetProcessById(pid);name=p.ProcessName;exe=p.MainModule.FileName;}catch{}
                  Last=$"{Path.GetFileName(path)} pid={pid} {name}";
-       Console.WriteLine($"OWNER +{watch.ElapsedMilliseconds}ms {path} pid={pid} name={name} exe={exe}");
+                 Console.WriteLine($"OWNER +{watch.ElapsedMilliseconds}ms {path} pid={pid} name={name} exe={exe}");
                }
              }
            }
