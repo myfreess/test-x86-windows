@@ -3,13 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
+  statuses: write
 jobs:
   install:
-    strategy:
-      fail-fast: false
-      matrix:
-        trial: [1, 2, 3]
     runs-on: windows-2025-vs2026
     timeout-minutes: 8
     steps:
@@ -18,6 +16,7 @@ jobs:
           arch: x64
       - shell: pwsh
         env:
+          API_TOKEN: ${{ github.token }}
           MOONBIT_INSTALL_VERSION: 1.0.0-rc1+3c0520448
         run: |
           Add-Type -TypeDefinition @'
@@ -28,6 +27,7 @@ jobs:
           using System.Runtime.InteropServices;
           using Microsoft.Win32.SafeHandles;
           public class Owners {
+ public static string Last="";
            [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)]
            static extern SafeFileHandle CreateFile(string p,uint a,uint share,IntPtr sa,uint mode,uint flags,IntPtr t);
            [DllImport("ntdll")]
@@ -46,7 +46,8 @@ jobs:
                  if(pid==Environment.ProcessId)continue;
                  string name="exited",exe="";
                  try{var p=Process.GetProcessById(pid);name=p.ProcessName;exe=p.MainModule.FileName;}catch{}
-                 Console.WriteLine($"OWNER +{watch.ElapsedMilliseconds}ms {path} pid={pid} name={name} exe={exe}");
+                 Last=$"{Path.GetFileName(path)} pid={pid} {name}";
+       Console.WriteLine($"OWNER +{watch.ElapsedMilliseconds}ms {path} pid={pid} name={name} exe={exe}");
                }
              }
            }
@@ -83,16 +84,46 @@ jobs:
             Write-Host "Recovered after $($timer.ElapsedMilliseconds) ms retries=$($i+1)"
           }
           '@
+          [Owners]::Last=''
           Invoke-Expression $script.Replace($move,$probe)
           Start-Sleep -Milliseconds 500
           & "$HOME\.moon\bin\moon.exe" version
           $root = "$HOME\.moon"
           $bin = "$root\bin"
           Start-Sleep -Milliseconds 500
-          foreach ($mode in 'idle','version','bundle','delay100') {
+          $headers=@{Authorization="Bearer $env:API_TOKEN"}
+          $env:API_TOKEN=$null
+          $api="https://api.github.com/repos/$env:GITHUB_REPOSITORY"
+          function Report-Probe($msg) {
+            Write-Host $msg
+            $body=@{context="moon-probe/$round";state="success";description=$msg} | ConvertTo-Json
+            Invoke-RestMethod "$api/statuses/$env:GITHUB_SHA" -Method Post -Headers $headers -Body $body -ContentType application/json | Out-Null
+          }
+          $round=0
+          Report-Probe "ready run=$env:GITHUB_RUN_ID pid=$PID install=$([Owners]::Last)"
+          $deadline=[datetime]::UtcNow.AddMinutes(5)
+          while ([datetime]::UtcNow -lt $deadline) {
+            Start-Sleep 5
+            $next=$round+1
+            $refs=Invoke-RestMethod "$api/git/matching-refs/heads/probe-$env:GITHUB_RUN_ID-$next-" -Headers $headers
+            if (!$refs) {continue}
+            $mode=$refs[0].ref.Split('-')[-1]
+            if ($mode -notin 'idle','version','bundle','delay100','inspect','stop') {continue}
+            $round++
+            if ($mode -eq 'stop') {Report-Probe "stopped pid=$PID";break}
+            if ($mode -eq 'inspect') {
+              $proc=Get-CimInstance Win32_Process -Filter "Name LIKE 'provjobd%'" | Select-Object -First 1
+              if (!$proc.ExecutablePath) {Report-Probe "No visible provjobd";continue}
+              $parent=Get-Process -Id $proc.ParentProcessId -ErrorAction SilentlyContinue
+              $sig=Get-AuthenticodeSignature -LiteralPath $proc.ExecutablePath
+              $msg="pid=$($proc.ProcessId) $($proc.Name) parent=$($parent.Name) signature=$($sig.Status) $($sig.SignerCertificate.Subject)"
+              Report-Probe $msg.Substring(0,[Math]::Min(139,$msg.Length))
+              continue
+            }
+            [Owners]::Last=''
             $failed = 0
             $times = @()
-            1..120 | ForEach-Object {
+            1..100 | ForEach-Object {
               if ($mode -eq 'version') { & "$bin\moon.exe" version | Out-Null }
               if ($mode -in 'bundle','delay100') {
                 Push-Location "$root\lib\core"
@@ -115,5 +146,5 @@ jobs:
               }
               [IO.Directory]::Move("$root\probe",$bin)
             }
-            Write-Host "RESULT $mode failed=$failed/120 recoveryMs=$times"
+            Report-Probe "pid=$PID $mode failures=$failed/100 last=$([Owners]::Last)"
           }
