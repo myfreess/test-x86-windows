@@ -1,7 +1,7 @@
 name: Diagnose MoonBit directory move
 on:
   push:
-    paths: ['.github/workflows/diagnose.yml']
+    branches: [main]
   workflow_dispatch:
 permissions: {}
 jobs:
@@ -9,8 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [1, 2, 3]
-    runs-on: windows-2025-vs2026
+        trial: [1, 2]
+    runs-on: windows-latest
     timeout-minutes: 8
     steps:
       - uses: ilammy/msvc-dev-cmd@v1
@@ -44,9 +44,11 @@ jobs:
           }
           '@
           Invoke-Expression $script.Replace($move,$probe)
+          Start-Sleep -Milliseconds 500
           & "$HOME\.moon\bin\moon.exe" version
           $root = "$HOME\.moon"
           $bin = "$root\bin"
+          Start-Sleep -Milliseconds 500
           foreach ($mode in 'idle','version','bundle','delay100') {
             $failed = 0
             $times = @()
